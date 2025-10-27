@@ -71,14 +71,77 @@ class WAI_Jobs {
         if ($tags) wp_set_post_terms($pid, array_map('sanitize_text_field', $tags), 'product_tag', true);
         update_post_meta($pid, '_ai_last_run', time());
 
-        // Öne çıkan görsel alt metni (mock)
-        $thumb_id = get_post_thumbnail_id($pid);
+        // Görsel alt metinlerini oluştur (Vision API)
+        self::generate_image_alts($pid, $ctx, $has_api);
+    }
+
+    /**
+     * Ürün görsellerini analiz edip alt metin oluşturur
+     */
+    private static function generate_image_alts($product_id, $ctx, $use_real_api = false) {
+        // Vision özelliği devre dışıysa işlem yapma
+        if (!get_option('wai_vision_enabled', '1')) {
+            return;
+        }
+
+        $vision_context = [
+            'title' => $ctx['title'],
+            'categories' => $ctx['categories']
+        ];
+
+        // 1. Öne çıkan görsel
+        $thumb_id = get_post_thumbnail_id($product_id);
         if ($thumb_id) {
-            $alt = WAI_Models::vision_alt_mock($thumb_id, $ctx['title']);
-            if ($alt) {
-                update_post_meta($thumb_id, '_wp_attachment_image_alt', wp_strip_all_tags($alt));
-                update_post_meta($thumb_id, '_ai_alt_generated', 1);
+            self::process_single_image($thumb_id, $vision_context, $use_real_api);
+        }
+
+        // 2. Galeri görselleri
+        $product = wc_get_product($product_id);
+        if ($product && method_exists($product, 'get_gallery_image_ids')) {
+            $gallery_ids = $product->get_gallery_image_ids();
+            if (is_array($gallery_ids)) {
+                foreach ($gallery_ids as $gallery_id) {
+                    self::process_single_image($gallery_id, $vision_context, $use_real_api);
+                }
             }
+        }
+    }
+
+    /**
+     * Tek bir görsel için alt metin oluşturur
+     */
+    private static function process_single_image($attachment_id, $context, $use_real_api) {
+        // Yeniden oluşturma ayarı kontrol et
+        $regenerate = get_option('wai_vision_regenerate', '0');
+        
+        if (!$regenerate) {
+            // Zaten AI ile oluşturulmuşsa atla
+            $already_generated = get_post_meta($attachment_id, '_ai_alt_generated', true);
+            $existing_alt = get_post_meta($attachment_id, '_wp_attachment_image_alt', true);
+            
+            if ($already_generated && $existing_alt) {
+                return; // Zaten var, tekrar oluşturma
+            }
+        }
+
+        if ($use_real_api) {
+            // Gerçek Vision API kullan
+            $alt = WAI_Models::vision_analyze($attachment_id, $context);
+            
+            if (is_wp_error($alt)) {
+                error_log('WAI Vision Error for image #' . $attachment_id . ': ' . $alt->get_error_message());
+                // Hata durumunda mock kullan
+                $alt = WAI_Models::vision_alt_mock($attachment_id, $context['title']);
+            }
+        } else {
+            // Mock kullan
+            $alt = WAI_Models::vision_alt_mock($attachment_id, $context['title']);
+        }
+
+        if ($alt && !is_wp_error($alt)) {
+            update_post_meta($attachment_id, '_wp_attachment_image_alt', wp_strip_all_tags($alt));
+            update_post_meta($attachment_id, '_ai_alt_generated', 1);
+            update_post_meta($attachment_id, '_ai_alt_date', time());
         }
     }
 }

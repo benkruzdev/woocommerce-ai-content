@@ -86,6 +86,107 @@ class WAI_Models {
         ];
     }
 
+    /**
+     * Gerçek Vision API ile görsel analizi
+     * @param int $attachment_id WordPress media ID
+     * @param array $context Ürün bilgileri (title, categories vb)
+     * @return string|WP_Error Alt metin veya hata
+     */
+    public static function vision_analyze($attachment_id, $context = []) {
+        $api_key = trim(get_option('wai_api_key', ''));
+        if (!$api_key) return new WP_Error('wai_no_api', 'API anahtarı eksik');
+
+        // Görsel URL'ini al
+        $image_url = wp_get_attachment_image_url($attachment_id, 'large');
+        if (!$image_url) {
+            return new WP_Error('wai_no_image', 'Görsel bulunamadı');
+        }
+
+        // Prompt hazırla
+        $product_title = $context['title'] ?? '';
+        $categories = isset($context['categories']) && is_array($context['categories']) 
+            ? implode(', ', $context['categories']) 
+            : '';
+        
+        $lang = get_option('wai_lang', 'tr-TR');
+        $tone = get_option('wai_tone', 'samimi');
+        
+        $lang_instruction = ($lang === 'tr-TR') 
+            ? 'Türkçe olarak yanıtla.' 
+            : 'Respond in English.';
+        
+        $prompt = "Bu bir e-ticaret ürün görseli. ";
+        if ($product_title) {
+            $prompt .= "Ürün adı: {$product_title}. ";
+        }
+        if ($categories) {
+            $prompt .= "Kategoriler: {$categories}. ";
+        }
+        
+        $prompt .= "Görseli detaylı analiz et ve SEO uyumlu bir alt metin (alt text) oluştur. ";
+        $prompt .= "Alt metin 125 karakteri geçmemeli, açıklayıcı ve erişilebilirlik standartlarına uygun olmalı. ";
+        $prompt .= "Sadece alt metni döndür, başka açıklama ekleme. {$lang_instruction}";
+
+        $messages = [
+            [
+                'role' => 'user',
+                'content' => [
+                    [
+                        'type' => 'text',
+                        'text' => $prompt
+                    ],
+                    [
+                        'type' => 'image_url',
+                        'image_url' => [
+                            'url' => $image_url,
+                            'detail' => 'auto' // auto, low, high
+                        ]
+                    ]
+                ]
+            ]
+        ];
+
+        $body = [
+            'model' => 'gpt-4o-mini', // Vision destekleyen model
+            'messages' => $messages,
+            'max_tokens' => 150,
+            'temperature' => 0.7
+        ];
+
+        $resp = wp_remote_post(self::endpoint(), [
+            'timeout' => 60, // Vision biraz daha uzun sürebilir
+            'headers' => [
+                'Authorization' => 'Bearer ' . $api_key,
+                'Content-Type'  => 'application/json'
+            ],
+            'body' => wp_json_encode($body),
+        ]);
+
+        if (is_wp_error($resp)) return $resp;
+
+        $code = wp_remote_retrieve_response_code($resp);
+        $data = json_decode(wp_remote_retrieve_body($resp), true);
+
+        if ($code < 200 || $code >= 300) {
+            $msg = $data['error']['message'] ?? 'OpenAI Vision API hatası';
+            error_log('WAI Vision Error: ' . $msg . ' (Code: ' . $code . ')');
+            return new WP_Error('wai_vision_error', $msg, ['status' => $code, 'data' => $data]);
+        }
+
+        $alt_text = $data['choices'][0]['message']['content'] ?? '';
+        $alt_text = trim($alt_text);
+        
+        // Alt metni 125 karakterle sınırla (SEO için)
+        if (strlen($alt_text) > 125) {
+            $alt_text = substr($alt_text, 0, 122) . '...';
+        }
+
+        return $alt_text;
+    }
+
+    /**
+     * Mock Vision (API anahtarı yoksa)
+     */
     public static function vision_alt_mock($attachment_id, $fallback_title = '') {
         $title = get_the_title($attachment_id);
         if (!$title && $fallback_title) $title = $fallback_title;

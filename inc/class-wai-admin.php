@@ -39,6 +39,8 @@ class WAI_Admin {
         register_setting('wai', 'wai_api_key');
         register_setting('wai', 'wai_lang', ['default' => 'tr-TR']);
         register_setting('wai', 'wai_tone', ['default' => 'samimi']);
+        register_setting('wai', 'wai_vision_enabled', ['default' => '1']);
+        register_setting('wai', 'wai_vision_regenerate', ['default' => '0']);
 
         add_settings_section('wai_main', __('Genel Ayarlar', 'wai'), function () {
             echo '<p>' . esc_html__('OpenAI anahtarınızı girin ve varsayılan dil/tonu seçin.', 'wai') . '</p>';
@@ -65,6 +67,29 @@ class WAI_Admin {
                 <option value="teknik"' . selected($v, 'teknik', false) . '>Teknik</option>
             </select>';
         }, 'wai', 'wai_main');
+
+        // Vision ayarları bölümü
+        add_settings_section('wai_vision', __('Görsel Analizi Ayarları', 'wai'), function () {
+            echo '<p>' . esc_html__('OpenAI Vision API ile ürün görsellerini analiz edip alt metin (alt text) oluşturur.', 'wai') . '</p>';
+        }, 'wai');
+
+        add_settings_field('wai_vision_enabled', __('Görsel Analizi', 'wai'), function () {
+            $v = get_option('wai_vision_enabled', '1');
+            echo '<label><input type="checkbox" name="wai_vision_enabled" value="1" ' . checked($v, '1', false) . ' /> ' .
+                 esc_html__('Ürün görselleri için otomatik alt metin oluştur', 'wai') . '</label>';
+            echo '<p class="description">' . 
+                 esc_html__('Hem öne çıkan görseli hem de galeri görsellerini analiz eder.', 'wai') . 
+                 '</p>';
+        }, 'wai', 'wai_vision');
+
+        add_settings_field('wai_vision_regenerate', __('Mevcut Alt Metinler', 'wai'), function () {
+            $v = get_option('wai_vision_regenerate', '0');
+            echo '<label><input type="checkbox" name="wai_vision_regenerate" value="1" ' . checked($v, '1', false) . ' /> ' .
+                 esc_html__('Mevcut alt metinleri yeniden oluştur', 'wai') . '</label>';
+            echo '<p class="description">' . 
+                 esc_html__('İşaretlenirse, zaten alt metni olan görseller için de yeniden analiz yapar.', 'wai') . 
+                 '</p>';
+        }, 'wai', 'wai_vision');
     }
 
     /** Ayar sayfası + Hızlı Test */
