@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Woo AI Product Content
  * Description: WooCommerce ürün açıklaması, meta ve alt metinleri yapay zekâ ile üretir. (Gerçek OpenAI entegrasyonlu)
- * Version: 0.1.3
+ * Version: 0.2.0
  * Author: Ruzgar
  * Requires PHP: 8.1
  * Requires at least: 6.0
@@ -12,7 +12,7 @@
 
 if (!defined('ABSPATH')) exit;
 
-define('WAI_PLUGIN_VER', '0.1.3');
+define('WAI_PLUGIN_VER', '0.2.0');
 define('WAI_SLUG', 'woo-ai-product-content');
 define('WAI_PATH', plugin_dir_path(__FILE__)); // .../woocommerce-ai-content/
 define('WAI_URL', plugin_dir_url(__FILE__));

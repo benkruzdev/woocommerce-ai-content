@@ -20,6 +20,15 @@ class WAI_REST {
                 },
                 'callback' => [__CLASS__, 'generate']
             ]);
+
+            // Kuyruğa alma endpointi (explicit)
+            register_rest_route('wc-ai/v1', '/queue/(?P<pid>\d+)', [
+                'methods'  => 'POST',
+                'permission_callback' => function(){
+                    return current_user_can('manage_woocommerce');
+                },
+                'callback' => [__CLASS__, 'queue']
+            ]);
         });
     }
 
@@ -30,7 +39,19 @@ class WAI_REST {
 
     public static function generate($req) {
         $pid = (int)$req['pid'];
+        // Geriye dönük uyumluluk: doğrudan tetikleme
         do_action('wai_generate_for_product', ['product_id' => $pid]);
-        return rest_ensure_response(['queued' => $pid]);
+        return rest_ensure_response(['queued' => $pid, 'mode' => 'immediate']);
+    }
+
+    public static function queue($req) {
+        $pid = (int)$req['pid'];
+        if (class_exists('WAI_Jobs') && method_exists('WAI_Jobs', 'schedule_for_product')) {
+            $ok = WAI_Jobs::schedule_for_product($pid);
+            return rest_ensure_response(['queued' => $pid, 'scheduled' => (bool)$ok]);
+        }
+        // Düşüş: doğrudan tetikle
+        do_action('wai_generate_for_product', ['product_id' => $pid]);
+        return rest_ensure_response(['queued' => $pid, 'scheduled' => false]);
     }
 }

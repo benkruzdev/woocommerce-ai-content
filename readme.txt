@@ -11,7 +11,9 @@ A prototypical plugin that generates WooCommerce product content via AI.
 
 == Description ==
 - Generate product long/short descriptions, meta titles and tags.
-- (Prototype) Mocked AI responses; replace with real OpenAI calls in inc/class-wai-models.php.
+- Choose model and temperature; select which fields to generate.
+- Async queue via WP-Cron from bulk actions and REST.
+- Uses real OpenAI Chat Completions with Structured Outputs when API key is set.
 
 == Installation ==
 1. Upload the `woocommerce-ai-content` folder to `/wp-content/plugins/`.
@@ -20,9 +22,13 @@ A prototypical plugin that generates WooCommerce product content via AI.
 4. Go to **Woo AI** menu, set language and tone (API optional in prototype).
 
 == Usage ==
-- From Products list, select items and choose **AI ile Açıklama Oluştur** (synchronous prototype).
-- Or use the per-row action **AI ile oluştur (prototip)**.
+- From Products list, select items and choose **AI ile Açıklama Oluştur**; items are queued.
+- Per-row action also queues the job.
+- REST: POST `/wp-json/wc-ai/v1/queue/<productId>` to schedule; `/generate/<productId>` triggers immediately.
 
 == Changelog ==
+= 0.2.0 =
+Settings for model, temperature, and field toggles; async queue; list columns; REST queue.
+
 = 0.1.1 =
 Synchronous bulk processing, per-row quick action, admin notice.

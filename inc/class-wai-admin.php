@@ -19,6 +19,10 @@ class WAI_Admin {
 
         // Test için AJAX yedeği (REST çalışmazsa devreye girer)
         add_action('wp_ajax_wai_test', [__CLASS__, 'ajax_test']);
+
+        // Admin ürün listesinde AI sütunları
+        add_filter('manage_edit-product_columns', [__CLASS__, 'columns']);
+        add_action('manage_product_posts_custom_column', [__CLASS__, 'column_content'], 10, 2);
     }
 
     /** Sol menü */
@@ -40,6 +44,29 @@ class WAI_Admin {
         register_setting('wai', 'wai_lang', ['default' => 'tr-TR']);
         register_setting('wai', 'wai_tone', ['default' => 'samimi']);
 
+        // Yeni ayarlar: model, sıcaklık, alan seçimleri
+        register_setting('wai', 'wai_model', [
+            'default' => 'gpt-4o-mini',
+            'sanitize_callback' => 'sanitize_text_field'
+        ]);
+        register_setting('wai', 'wai_temperature', [
+            'default' => 0.7,
+            'sanitize_callback' => function ($value) {
+                $t = floatval($value);
+                if (!is_finite($t)) { $t = 0.7; }
+                if ($t < 0) { $t = 0; }
+                if ($t > 2) { $t = 2; }
+                return $t;
+            }
+        ]);
+        // Alan üretim anahtarları (checkbox)
+        $bool_sanitize = function ($v) { return (int) (!!$v); };
+        register_setting('wai', 'wai_generate_long',  ['default' => 1, 'sanitize_callback' => $bool_sanitize]);
+        register_setting('wai', 'wai_generate_short', ['default' => 1, 'sanitize_callback' => $bool_sanitize]);
+        register_setting('wai', 'wai_generate_meta',  ['default' => 1, 'sanitize_callback' => $bool_sanitize]);
+        register_setting('wai', 'wai_generate_tags',  ['default' => 1, 'sanitize_callback' => $bool_sanitize]);
+        register_setting('wai', 'wai_generate_alt',   ['default' => 1, 'sanitize_callback' => $bool_sanitize]);
+
         add_settings_section('wai_main', __('Genel Ayarlar', 'wai'), function () {
             echo '<p>' . esc_html__('OpenAI anahtarınızı girin ve varsayılan dil/tonu seçin.', 'wai') . '</p>';
         }, 'wai');
@@ -47,6 +74,26 @@ class WAI_Admin {
         add_settings_field('wai_api_key', 'OpenAI API Key', function () {
             $v = get_option('wai_api_key', '');
             echo '<input type="password" name="wai_api_key" value="' . esc_attr($v) . '" class="regular-text" placeholder="sk-..." />';
+        }, 'wai', 'wai_main');
+
+        add_settings_field('wai_model', __('Model', 'wai'), function () {
+            $v = get_option('wai_model', 'gpt-4o-mini');
+            $opts = [
+                'gpt-4o-mini' => 'gpt-4o-mini',
+                'gpt-4o' => 'gpt-4o',
+                'o4-mini' => 'o4-mini',
+            ];
+            echo '<select name="wai_model">';
+            foreach ($opts as $key => $label) {
+                echo '<option value="' . esc_attr($key) . '" ' . selected($v, $key, false) . '>' . esc_html($label) . '</option>';
+            }
+            echo '</select>';
+        }, 'wai', 'wai_main');
+
+        add_settings_field('wai_temperature', __('Sıcaklık', 'wai'), function () {
+            $v = get_option('wai_temperature', 0.7);
+            echo '<input type="number" step="0.1" min="0" max="2" name="wai_temperature" value="' . esc_attr($v) . '" class="small-text" />';
+            echo ' <span class="description">' . esc_html__('0 (deterministik) – 2 (yaratıcı)', 'wai') . '</span>';
         }, 'wai', 'wai_main');
 
         add_settings_field('wai_lang', __('Dil', 'wai'), function () {
@@ -64,6 +111,24 @@ class WAI_Admin {
                 <option value="resmi"' . selected($v, 'resmi', false) . '>Resmî</option>
                 <option value="teknik"' . selected($v, 'teknik', false) . '>Teknik</option>
             </select>';
+        }, 'wai', 'wai_main');
+
+        add_settings_field('wai_fields', __('Üretilecek Alanlar', 'wai'), function () {
+            $fields = [
+                'wai_generate_long'  => __('Uzun açıklama', 'wai'),
+                'wai_generate_short' => __('Kısa açıklama', 'wai'),
+                'wai_generate_meta'  => __('Meta başlık', 'wai'),
+                'wai_generate_tags'  => __('Etiketler', 'wai'),
+                'wai_generate_alt'   => __('Görsel alt metni', 'wai'),
+            ];
+            echo '<fieldset>';
+            foreach ($fields as $opt => $label) {
+                $checked = get_option($opt, 1) ? 'checked' : '';
+                echo '<label style="display:block;margin:2px 0;">';
+                echo '<input type="checkbox" name="' . esc_attr($opt) . '" value="1" ' . $checked . ' /> ' . esc_html($label);
+                echo '</label>';
+            }
+            echo '</fieldset>';
         }, 'wai', 'wai_main');
     }
 
@@ -150,10 +215,10 @@ class WAI_Admin {
 
     /** Üst bildirim */
     public static function notices() {
-        if (!empty($_GET['wai_generated'])) {
-            $c = intval($_GET['wai_generated']);
+        if (!empty($_GET['wai_enqueued'])) {
+            $c = intval($_GET['wai_enqueued']);
             echo '<div class="notice notice-success is-dismissible"><p>' .
-                 sprintf(esc_html__('%d ürün için AI işlemi tamamlandı.', 'wai'), $c) .
+                 sprintf(esc_html__('%d ürün AI kuyruğuna alındı.', 'wai'), $c) .
                  '</p></div>';
         }
     }
@@ -164,15 +229,19 @@ class WAI_Admin {
         return $actions;
     }
 
-    /** Toplu işlem işleyici (senkron prototip) */
+    /** Toplu işlem işleyici (kuyruklama) */
     public static function handle_bulk($redirect, $doaction, $post_ids) {
         if ($doaction !== 'wai_generate') return $redirect;
         if (!current_user_can('manage_woocommerce')) return $redirect;
 
         foreach ($post_ids as $pid) {
-            do_action('wai_generate_for_product', ['product_id' => (int)$pid]);
+            if (class_exists('WAI_Jobs') && method_exists('WAI_Jobs', 'schedule_for_product')) {
+                WAI_Jobs::schedule_for_product((int)$pid);
+            } else {
+                do_action('wai_generate_for_product', ['product_id' => (int)$pid]);
+            }
         }
-        return add_query_arg(['wai_generated' => count($post_ids)], $redirect);
+        return add_query_arg(['wai_enqueued' => count($post_ids)], $redirect);
     }
 
     /** Satır içi hızlı eylem linki */
@@ -191,8 +260,12 @@ class WAI_Admin {
         if (!current_user_can('manage_woocommerce')) wp_die('Yetersiz izin.');
         $pid = isset($_GET['pid']) ? intval($_GET['pid']) : 0;
         if (!$pid || !wp_verify_nonce($_GET['_wpnonce'] ?? '', 'wai_generate_single_' . $pid)) wp_die('Geçersiz istek.');
-        do_action('wai_generate_for_product', ['product_id' => $pid]);
-        wp_safe_redirect(add_query_arg(['wai_generated' => 1], admin_url('edit.php?post_type=product')));
+        if (class_exists('WAI_Jobs') && method_exists('WAI_Jobs', 'schedule_for_product')) {
+            WAI_Jobs::schedule_for_product($pid);
+        } else {
+            do_action('wai_generate_for_product', ['product_id' => $pid]);
+        }
+        wp_safe_redirect(add_query_arg(['wai_enqueued' => 1], admin_url('edit.php?post_type=product')));
         exit;
     }
 
@@ -203,5 +276,28 @@ class WAI_Admin {
             wp_send_json_error(['message' => 'Not logged in'], 401);
         }
         wp_send_json_success(['ok' => true, 'version' => (defined('WAI_PLUGIN_VER') ? WAI_PLUGIN_VER : 'dev')]);
+    }
+    /** Admin liste sütunları */
+    public static function columns($cols) {
+        $cols['wai_ai'] = __('AI Durumu', 'wai');
+        return $cols;
+    }
+
+    public static function column_content($col, $post_id) {
+        if ($col !== 'wai_ai') return;
+        $last = (int) get_post_meta($post_id, '_ai_last_run', true);
+        $meta = get_post_meta($post_id, '_ai_meta_title', true);
+        $thumb_id = get_post_thumbnail_id($post_id);
+        $alt_generated = $thumb_id ? (int) get_post_meta($thumb_id, '_ai_alt_generated', true) : 0;
+
+        $parts = [];
+        $parts[] = $last ? sprintf(esc_html__('Son: %s önce', 'wai'), esc_html(human_time_diff($last))) : __('Son: -', 'wai');
+        if ($meta) {
+            $parts[] = sprintf('Meta:%d', function_exists('mb_strlen') ? mb_strlen($meta) : strlen($meta));
+        }
+        if ($alt_generated) {
+            $parts[] = __('Alt✔', 'wai');
+        }
+        echo esc_html(implode(' | ', $parts));
     }
 }
